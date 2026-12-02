@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<style>
+html,body{margin:0;width:1080px;height:1920px;background:#f4f4f6;overflow:hidden;
+  font-family:"Liberation Sans",Arial,Helvetica,sans-serif;color:#111}
+#stage{position:absolute;left:0;top:0;width:1080px;height:1920px;transform-origin:50% 50%}
+.w{position:absolute;display:none;transform-origin:50% 50%;will-change:transform,opacity,filter}
+.b{font-weight:700}
+.abs{position:absolute}
+.card{background:#fff;border-radius:44px;box-shadow:0 30px 70px rgba(30,30,60,.13),0 6px 16px rgba(30,30,60,.06)}
+.av{border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700}
+.or{background:radial-gradient(circle at 35% 30%,#ffb27a,#f26a1c 75%)}
+.bl{background:radial-gradient(circle at 35% 30%,#69b8ff,#1f6df0 75%)}
+.pill{background:#000;box-shadow:0 22px 50px rgba(0,0,0,.28)}
+.dot{position:absolute;border-radius:50%}
+#cap{position:absolute;left:0;width:1080px;top:300px;text-align:center;font-size:58px;font-weight:700;
+  color:#1b1b1d;letter-spacing:-.5px;white-space:nowrap;line-height:70px;height:70px}
+#cap span{display:inline-block;white-space:pre}
+svg{overflow:visible}
+</style></head>
+<body>
+<div id="stage"></div>
+<script>
+/* ===================== CONFIG: меняй тексты здесь ===================== */
+const CFG={
+  caller:'Она', typing:'печатает', calling:'звонок…',
+  clock:'03:47', clockSub:'ночь со вторника на среду',
+  alarmTime:'7:22', alarmLabel:'подъём завтра',
+  city1:'где-то', city2:'Москва', temp:'+3°', weatherDesc:'Дождь · ощущается как −1°',
+  hours:['Сейчас','04','05','06','07'],
+  me:'Я', place:'на районе · сидит', dist:'0 км',
+  orb1:'думаю…', orb2:'больно',
+  memoTitle:'Признание', memoSub:'15 окт. · iPhone', del:'Удалить', deleted:'Удалено', deletedSub:'Недавно удалённые · 1',
+  pulse:'Пульс', bpmEnd:148, msgFrom:'Я → Она', msgText:'мне больно', read:'Прочитано 03:52',
+  net1:'сеть…', net2:'Нет сети',
+  /* время слов в секундах РЕФЕРЕНСА, пересчитывается на сцены трека */
+  captions:[
+    [['Смски',.3],['с',1.15],['точками,',1.25]],
+    [['по',2.3],['ночам',2.45],['звоночки.',2.95]],
+    [['Завтра',4.2],['в',4.7],['7:22',4.72]],
+    [['я',5.75],['буду',5.95],['где-то',6.2],['в',6.95],['Москве.',6.97]],
+    [['Сидеть',7.45],['на',7.95],['районе',8.2]],
+    [['и',8.8],['думать',9.2],['о',9.95],['той',10.0],['боли,',10.2]],
+    [['о',10.95],['том,',10.97],['как',11.2],['же',11.45],['признаться',11.65],['ей',12.3]],
+    [['о',12.78],['чувствах,',12.95],['что',13.45],['я',13.7],['имел.',14.1]],
+    [['Ей',14.7],['совсем',14.78],['не',15.2],['больно,',15.5]],
+    [['ей',16.2],['всё',16.45],['так',16.7],['же',17.0],['похуй.',17.2]]
+  ]
+};
+/* границы сцен: референс -> трек (бит-сетка 0.35с, дроп на 11.22) */
+const REF=[0,2.15,4.0,5.65,7.45,8.7,10.75,12.75,14.6,16.0,18.9];
+const MY =[0,2.12,3.87,5.62,7.37,8.77,10.17,11.22,13.32,15.07,18.24];
+const DROP=11.22, BEAT=0.35, DUR=18.24;
+
+/* ===================== helpers ===================== */
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const lerp=(a,b,x)=>a+(b-a)*x;
+const E={out:x=>1-Math.pow(1-x,3),in:x=>x*x*x,io:x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,
+  back:x=>{const c1=1.70158,c3=c1+1;return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2)}};
+const R=(k)=>{const s=Math.sin(k*12.9898+78.233)*43758.5453;return s-Math.floor(s)};
+function refToMine(tr){for(let i=0;i<REF.length-1;i++){if(tr<REF[i+1]||i==REF.length-2){
+  return MY[i]+clamp((tr-REF[i])/(REF[i+1]-REF[i]),0,1.2)*(MY[i+1]-MY[i]);}}}
+const stage=document.getElementById('stage');
+function mk(html,css,cls='w'){const d=document.createElement('div');d.className=cls;d.style.cssText=css;d.innerHTML=html;stage.appendChild(d);return d}
+function box(cx,cy,w,h){return `left:${cx-w/2}px;top:${cy-h/2}px;width:${w}px;height:${h}px;`}
+function setT(el,o){
+  const op=o.o??1; if(op<=0.002){el.style.display='none';return}
+  el.style.display='block'; el.style.opacity=op;
+  el.style.transform=`translate(${o.x||0}px,${o.y||0}px) rotate(${o.r||0}deg) scale(${o.sx??o.s??1},${o.sy??o.s??1})`;
+  el.style.filter=(o.b||0)>0.15?`blur(${o.b.toFixed(2)}px)`:'none';
+}
+function appear(el,t,t0,t1,o={}){
+  if(t<t0||t>t1){el.style.display='none';return null}
+  const din=o.din??.32,dout=o.dout??.2;
+  const pin=clamp((t-t0)/din),pout=clamp((t-(t1-dout))/dout);
+  const ei=o.back?E.back(pin):E.out(pin);
+  const s=lerp(o.s0??.86,1,ei)*lerp(1,o.s1??1.07,E.in(pout));
+  const y=(o.dy??70)*(1-E.out(pin))+(o.y??0)-(o.dyOut??0)*E.in(pout);
+  const x=(o.x??0)+(o.dx??0)*(1-E.out(pin));
+  const r=(o.r??0)+(o.dr??0)*(1-E.out(pin));
+  const b=Math.pow(1-pin,2)*(o.blur??22)+Math.pow(pout,2)*(o.blurOut??18);
+  const op=clamp(pin*1.8)*(1-clamp(pout*1.3));
+  setT(el,{x,y,r,s,b,o:op});
+  return {pin,pout,loc:t-t0};
+}
+function kick(t){ // 1 на ударе, затухает; k - номер доли
+  const u=(t-DROP)/BEAT, k=Math.floor(u), ph=(u-k)*BEAT;
+  return {k, v:Math.exp(-ph*13), ph};
+}
+const phone='<svg viewBox="0 0 24 24" width="62" height="62"><path fill="#fff" d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
+const cloud='<svg viewBox="0 0 24 24" width="50" height="50"><path fill="#e6ecff" d="M7 19a4.5 4.5 0 010-9 6 6 0 0111.4 1.6A3.7 3.7 0 0117.5 19z"/></svg>';
+const CY=980;
+
+/* ===================== CAPTION ===================== */
+const cap=document.createElement('div');cap.id='cap';stage.appendChild(cap);
+const lines=CFG.captions.map(L=>L.map(([w,tr])=>[w,refToMine(tr)]));
+const lineEnd=lines.map((L,i)=>i<lines.length-1?lines[i+1][0][1]-0.05:DUR);
+function drawCap(t){
+  let h='';
+  for(let i=0;i<lines.length;i++){
+    const L=lines[i];
+    if(t>=L[0][1]&&t<lineEnd[i]){
+      const fo=clamp((lineEnd[i]-t)/0.1);
+      L.forEach(([w,tw],j)=>{if(t<tw)return;const p=clamp((t-tw)/0.16),e=E.out(p);
+        h+=`<span style="opacity:${e*fo};filter:blur(${((1-p)*9+(1-fo)*6).toFixed(1)}px);transform:translateY(${(1-e)*14}px)">${w}${j<L.length-1?' ':''}</span>`});
+    }
+  }
+  cap.innerHTML=h;
+}
+
+/* ===================== S1: typing pill + notifications ===================== */
+const pill=mk(`
+  <div id="pTyp" class="abs" style="inset:0">
+    <div class="av or" style="position:absolute;left:22px;top:21px;width:108px;height:108px;font-size:46px">О</div>
+    <div class="abs b" style="left:152px;top:34px;color:#fff;font-size:36px">${CFG.caller}</div>
+    <div class="abs" style="left:152px;top:82px;color:#8e8e93;font-size:26px">${CFG.typing}</div>
+    <div id="pDots" class="abs" style="right:44px;top:62px"></div>
+  </div>
+  <div id="pCall" class="abs" style="inset:0">
+    <div class="av or" style="position:absolute;left:34px;top:42px;width:122px;height:122px;font-size:52px;box-shadow:0 0 0 5px #000,0 0 0 8px rgba(255,255,255,.35)">О
+      <div id="badge" class="av" style="position:absolute;right:-10px;top:-10px;width:44px;height:44px;background:#ff3b30;font-size:26px;border:4px solid #000">1</div></div>
+    <div class="abs b" style="left:190px;top:56px;color:#fff;font-size:44px">${CFG.caller}</div>
+    <div class="abs" style="left:190px;top:114px;color:#8e8e93;font-size:28px">${CFG.calling}</div>
+    <div class="av" style="position:absolute;right:196px;top:30px;width:146px;height:146px;background:#ff3b30"><div style="transform:rotate(135deg);margin-top:6px">${phone}</div></div>
+    <div class="av" style="position:absolute;right:34px;top:30px;width:146px;height:146px;background:#34c759">${phone}</div>
+  </div>
+  <div id="pNet" class="abs" style="inset:0">
+    <div id="bars" class="abs" style="left:46px;top:30px"></div>
+    <div id="netTxt" class="abs b" style="right:44px;top:34px;color:#8e8e93;font-size:30px;white-space:nowrap">${CFG.net1}</div>
+  </div>`,box(540,CY,250,76)+'background:#000;border-radius:80px;box-shadow:0 22px 50px rgba(0,0,0,.28);overflow:hidden');
+function dotsHTML(n,sz,gap,cols){let h='';for(let i=0;i<n;i++)h+=`<div class="dot" style="left:${i*(sz+gap)}px;top:0;width:${sz}px;height:${sz}px;background:${cols[i]||'#555'}"></div>`;return h}
+const pDots=pill.querySelector('#pDots');
+for(let i=0;i<3;i++){const d=document.createElement('div');d.className='dot';d.style.cssText=`left:${i*34}px;top:0;width:24px;height:24px;background:#777`;pDots.appendChild(d)}
+const bars=pill.querySelector('#bars');
+for(let i=0;i<4;i++){const d=document.createElement('div');d.className='abs';d.style.cssText=`left:${i*14}px;bottom:0;width:9px;height:${14+i*9}px;border-radius:3px;background:#fff`;bars.appendChild(d)}
+bars.style.height='41px';bars.style.top='34px';
+
+const NOTIF=[[-250,-390,-5,.45,1],[285,-350,4,1.30,4],[300,330,4,.95,2],[-300,380,-6,1.15,3],[-30,520,-3,1.65,5],[-215,60,-4,1.88,6],[330,-40,3,1.97,4]];
+const nEls=NOTIF.map(([x,y,r,t,n])=>{
+  let dts='';for(let i=0;i<n;i++)dts+=`<div class="dot" style="left:${i*17}px;top:0;width:10px;height:10px;background:${i==n-1?'#ff3b30':'#2a2a2e'}"></div>`;
+  return mk(`<div class="av or" style="position:absolute;left:22px;top:30px;width:62px;height:62px;font-size:28px">О</div>
+   <div class="abs b" style="left:102px;top:26px;font-size:28px">${CFG.caller}</div>
+   <div class="abs" style="right:26px;top:32px;font-size:20px;color:#9a9aa0">сейчас</div>
+   <div class="abs" style="left:104px;top:78px;width:120px;height:12px">${dts}</div>`,
+   box(540,CY,410,122)+'background:#fff;border-radius:30px;box-shadow:0 22px 50px rgba(30,30,60,.16),0 4px 12px rgba(30,30,60,.07)')});
+
+/* ===================== S2: clock ===================== */
+const clock=mk(`<div class="abs" style="left:0;right:0;top:0;text-align:center;font-size:210px;font-weight:700;color:#2b2b4b;letter-spacing:-8px;line-height:210px">${CFG.clock}</div>
+ <div class="dot" style="left:86px;top:20px;width:30px;height:30px;background:#4f46e5;box-shadow:inset -9px -4px 0 0 #c9c6ff"></div>
+ <div class="abs" style="left:0;right:0;top:232px;text-align:center;font-size:28px;color:#8b8b97">${CFG.clockSub}</div>`,
+ box(540,CY+240,720,280));
+
+/* ===================== S3: alarm dial ===================== */
+const dial=mk(`<svg width="660" height="660" viewBox="-330 -330 660 660">
+  <circle r="320" fill="#151517"/><circle r="262" fill="none" stroke="#33333a" stroke-width="68"/>
+  <path id="arc" d="" fill="none" stroke="#a46f6d" stroke-width="68"/>
+  <circle r="222" fill="#0e0e10"/><g id="ticks"></g>
+  <g id="moon"><circle r="21" fill="#fff"/><circle cx="7" cy="-4" r="15" fill="#3a3adb"/></g>
+  <g id="sun"><circle r="21" fill="#fff"/><circle r="12" fill="#ff9f0a"/></g></svg>
+  <div id="dtime" class="abs b" style="left:0;right:0;top:262px;text-align:center;font-size:118px;color:#fff;letter-spacing:-3px">0:00</div>
+  <div class="abs" style="left:0;right:0;top:394px;text-align:center;font-size:26px;color:#8a8a90">${CFG.alarmLabel}</div>`,
+  box(540,CY,660,660)+'border-radius:50%;box-shadow:0 36px 80px rgba(20,20,40,.35)');
+(()=>{let h='';for(let i=0;i<60;i++){const a=i*6*Math.PI/180,r1=i%5?196:188,r2=206;
+ h+=`<line x1="${Math.sin(a)*r1}" y1="${-Math.cos(a)*r1}" x2="${Math.sin(a)*r2}" y2="${-Math.cos(a)*r2}" stroke="${i%5?'#3a3a40':'#5a5a62'}" stroke-width="${i%5?2.5:3.5}"/>`}
+ dial.querySelector('#ticks').innerHTML=h})();
+const pol=(a,r)=>[Math.sin(a*Math.PI/180)*r,-Math.cos(a*Math.PI/180)*r];
+function arcPath(a0,a1,r){const [x0,y0]=pol(a0,r),[x1,y1]=pol(a1,r);return `M${x0} ${y0} A${r} ${r} 0 ${(a1-a0)>180?1:0} 1 ${x1} ${y1}`}
+
+/* ===================== S4: weather ===================== */
+const wx=mk(`<svg id="rain" class="abs" width="840" height="570" style="left:0;top:0;overflow:hidden;border-radius:52px"></svg>
+  <svg class="abs" style="left:46px;top:42px" width="34" height="34" viewBox="0 0 24 24"><path fill="#fff" d="M3 11l18-8-8 18-2-8z"/></svg>
+  <div id="city" class="abs b" style="left:92px;top:38px;color:#fff;font-size:38px"></div>
+  <div class="abs" style="right:44px;top:44px;color:rgba(255,255,255,.7);font-size:24px"></div>
+  <div class="abs b" style="left:44px;top:96px;height:200px;overflow:hidden;color:#fff;font-size:200px;line-height:200px;letter-spacing:-6px;white-space:nowrap">
+    <span style="display:inline-block">+</span><span id="tdig" style="display:inline-block;height:200px;overflow:hidden;vertical-align:top"><span id="tcol" style="display:block"><span style="display:block;height:200px">2</span><span style="display:block;height:200px">3</span></span></span><span>°</span></div>
+  <div class="abs" style="left:48px;top:312px;color:rgba(255,255,255,.88);font-size:27px">${CFG.weatherDesc}</div>
+  <div id="hrs" class="abs" style="left:44px;right:44px;bottom:36px;height:118px"></div>`,
+  box(540,CY,840,570)+'border-radius:52px;background:linear-gradient(180deg,#3b66d2 0%,#25409a 55%,#162462 100%);box-shadow:0 36px 80px rgba(20,35,100,.38)');
+const hrs=wx.querySelector('#hrs');
+CFG.hours.forEach((h,i)=>{hrs.insertAdjacentHTML('beforeend',`<div class="abs" style="left:${i*(752/5)}px;top:0;width:150px;color:#fff;font-size:24px"><div style="opacity:.85">${h}</div><div style="margin:6px 0 0 -4px">${cloud}</div><div style="margin-top:0;font-size:26px;font-weight:700">3°</div></div>`)});
+const rain=wx.querySelector('#rain');
+const rl=[];for(let i=0;i<46;i++){const l=document.createElementNS('http://www.w3.org/2000/svg','line');l.setAttribute('stroke','rgba(255,255,255,.2)');l.setAttribute('stroke-width','2.5');l.setAttribute('stroke-linecap','round');rain.appendChild(l);rl.push([R(i)*840,R(i+50)*620,40+R(i+9)*50,520+R(i+3)*420])}
+
+/* ===================== S5: map ===================== */
+let streets='';
+for(let i=-6;i<=14;i++){streets+=`<line x1="${i*95-200}" y1="-100" x2="${i*95+120}" y2="760" stroke="#fff" stroke-width="${i%3?13:22}"/>`}
+for(let i=-4;i<=10;i++){streets+=`<line x1="-120" y1="${i*85+40}" x2="980" y2="${i*85-120}" stroke="#fff" stroke-width="${i%2?12:20}"/>`}
+const mp=mk(`<svg class="abs" width="840" height="640" style="left:0;top:0;overflow:hidden">
+  <rect width="840" height="640" fill="#ebe7df"/>
+  <polygon points="0,0 250,0 210,120 0,150" fill="#c9e0b6"/>${streets}
+  <line x1="-40" y1="190" x2="900" y2="140" stroke="#f6cb5e" stroke-width="26"/>
+  <g transform="translate(420,300)"><circle r="170" fill="none" stroke="rgba(60,120,255,.22)" stroke-width="2"/><circle r="100" fill="rgba(70,130,255,.07)" stroke="rgba(60,120,255,.35)" stroke-width="2"/>
+   <g id="beam"><path d="M0 0 L-150 -255 A296 296 0 0 1 150 -255 Z" fill="url(#bg)"/></g>
+   <circle r="36" fill="#1f6df0" stroke="#fff" stroke-width="7"/><text y="14" text-anchor="middle" font-size="38" font-weight="700" fill="#fff" font-family="Liberation Sans">${CFG.me}</text></g>
+  <defs><radialGradient id="bg" cx="0" cy="0" r="296" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5aa0ff" stop-opacity=".15"/><stop offset="1" stop-color="#5aa0ff" stop-opacity=".62"/></radialGradient></defs></svg>
+  <div class="abs" style="left:0;right:0;bottom:0;height:150px;background:#fff;border-radius:34px 34px 52px 52px">
+    <div class="av bl" style="position:absolute;left:34px;top:30px;width:64px;height:64px;font-size:30px">${CFG.me}</div>
+    <div class="abs b" style="left:118px;top:26px;font-size:38px">${CFG.me}</div>
+    <div id="placeTxt" class="abs b" style="left:118px;top:80px;font-size:24px;color:#2fb44c;white-space:nowrap"></div>
+    <div class="abs" style="right:40px;top:34px;font-size:30px;color:#9a9aa0">${CFG.dist}</div></div>`,
+  box(540,CY,840,640)+'border-radius:52px;overflow:hidden;background:#fff;box-shadow:0 36px 80px rgba(40,40,60,.22)');
+
+/* ===================== S6: orb ===================== */
+function blob(c,sz){return `<div class="abs" style="width:${sz}px;height:${sz}px;border-radius:50%;background:${c};filter:blur(34px)"></div>`}
+const orb=mk(`<div id="cool" class="abs" style="inset:0">${blob('#5fdde2',260)}${blob('#5876ff',210)}${blob('#b23ab8',240)}${blob('#ff5aa5',170)}</div>
+ <div id="warm" class="abs" style="inset:0;opacity:0">${blob('#ff6a52',330)}${blob('#ff9a74',210)}${blob('#ff4a3d',200)}</div>
+ <div class="abs" style="inset:0;border-radius:50%;box-shadow:inset 0 0 70px 30px #000"></div>
+ <div id="orbTxt" class="abs b" style="left:0;right:0;bottom:44px;text-align:center;color:#fff;font-size:27px;opacity:0"></div>`,
+ box(540,CY,450,450)+'border-radius:50%;background:#000;overflow:hidden;box-shadow:0 36px 80px rgba(0,0,0,.35)');
+const coolB=[...orb.querySelector('#cool').children],warmB=[...orb.querySelector('#warm').children];
+
+/* ===================== S7: voice memo ===================== */
+const memo=mk(`<div class="abs b" style="left:46px;top:40px;font-size:46px">${CFG.memoTitle}</div>
+  <div class="abs" style="left:46px;top:98px;font-size:24px;color:#9a9aa0">${CFG.memoSub}</div>
+  <div id="mtime" class="abs b" style="right:46px;top:50px;font-size:30px;color:#ff3b30">0:00,05</div>
+  <svg id="wave" class="abs" style="left:0;top:150px;overflow:hidden" width="840" height="180"></svg>
+  <div id="rbtn" class="abs" style="left:380px;bottom:36px;width:84px;height:84px;border-radius:50%;box-sizing:border-box;border:5px solid #d2d2d6"><div id="rin" class="abs" style="left:21px;top:21px;width:32px;height:32px;border-radius:7px;background:#ff3b30"></div></div>
+  <div id="delp" class="abs b" style="right:0;top:0;bottom:0;width:230px;background:#ff3b30;color:#fff;font-size:30px;display:flex;align-items:center;justify-content:center;opacity:0">${CFG.del}</div>
+  <div id="delt" class="abs" style="inset:0;opacity:0;text-align:center"><div class="b" style="margin-top:176px;font-size:50px;color:#ff3b30">${CFG.deleted}</div><div style="font-size:24px;color:#9a9aa0;margin-top:6px">${CFG.deletedSub}</div></div>`,
+  box(540,CY,840,520)+'background:#fff;border-radius:44px;overflow:hidden;box-shadow:0 30px 70px rgba(30,30,60,.14)');
+const wave=memo.querySelector('#wave');const WH=[];const WR=[];
+for(let i=0;i<64;i++){WH.push(14+R(i*3.1)*56*(0.55+0.45*Math.sin(i*.31)**2));
+  const r=document.createElementNS('http://www.w3.org/2000/svg','rect');r.setAttribute('width','6');r.setAttribute('rx','3');wave.appendChild(r);WR.push(r)}
+const dots=[];for(let i=0;i<40;i++){const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('r','2.4');c.setAttribute('cy','90');c.setAttribute('fill','#ff3b30');wave.appendChild(c);dots.push(c)}
+const memoPart=memo; 
+
+/* ===================== S8: pulse ===================== */
+const pulse=mk(`<svg class="abs" style="left:44px;top:42px" width="50" height="50" viewBox="0 0 24 24"><path fill="#ff3b30" d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 2.7 4.5 6.4 4.5c2.1 0 3.9 1.1 5.6 3.1 1.7-2 3.5-3.1 5.6-3.1 3.7 0 5.5 3.9 4 7.3C19.5 16.4 12 21 12 21z"/></svg>
+  <div class="abs b" style="left:106px;top:42px;font-size:40px;color:#ff3b30">${CFG.pulse}</div>
+  <div class="abs" style="right:46px;top:50px;font-size:26px;color:#9a9aa0">сейчас</div>
+  <div id="bpm" class="abs b" style="left:44px;top:118px;font-size:172px;line-height:172px;letter-spacing:-4px"></div>
+  <div class="abs" style="left:46px;top:300px;font-size:30px;color:#8e8e93;display:none"></div>
+  <div id="bpmU" class="abs" style="top:226px;font-size:32px;color:#8e8e93">уд./мин</div>
+  <svg id="ecg" class="abs" style="left:0;top:326px;overflow:hidden" width="850" height="170"></svg>`,
+  box(540,CY,850,540)+'background:#fff;border-radius:44px;box-shadow:0 30px 70px rgba(30,30,60,.14)');
+const ecg=pulse.querySelector('#ecg');
+const ecgPath=document.createElementNS('http://www.w3.org/2000/svg','path');ecgPath.setAttribute('fill','none');ecgPath.setAttribute('stroke','#ff3b30');ecgPath.setAttribute('stroke-width','3.5');ecgPath.setAttribute('stroke-linejoin','round');ecg.appendChild(ecgPath);
+const g=(u,c,w)=>Math.exp(-Math.pow((u-c)/w,2));
+const ecgf=u=>-9*g(u,.17,.03)-96*g(u,.31,.011)+34*g(u,.345,.014)-16*g(u,.56,.05);
+
+/* ===================== S9: message ===================== */
+const msg=mk(`<div class="av bl" style="position:absolute;left:36px;top:34px;width:70px;height:70px;font-size:32px">${CFG.me}</div>
+  <div class="abs b" style="left:126px;top:32px;font-size:36px">${CFG.msgFrom}</div>
+  <div class="abs" style="left:126px;top:80px;font-size:30px;color:#6e6e73">${CFG.msgText}</div>
+  <div id="rd" class="abs" style="left:126px;bottom:34px;font-size:27px;color:#1f6df0;opacity:0">${CFG.read}</div>
+  <div id="ty" class="abs" style="right:34px;bottom:26px;width:112px;height:50px;border-radius:25px;background:#ececf0;opacity:0"><div id="tyd" class="abs" style="left:26px;top:19px"></div></div>`,
+  box(540,CY,800,300)+'background:#fff;border-radius:44px;box-shadow:0 30px 70px rgba(30,30,60,.14)');
+const tyd=msg.querySelector('#tyd');for(let i=0;i<3;i++){const d=document.createElement('div');d.className='dot';d.style.cssText=`left:${i*24}px;top:0;width:13px;height:13px;background:#9c9ca3`;tyd.appendChild(d)}
+
+/* ===================== S10: net  (uses `pill`) ===================== */
+
+/* ===================== MAIN RENDER ===================== */
+let lastBpm=-1;
+function render(t){
+  const kk=kick(t), post=t>=DROP, amp=post?1:0.28;
+  /* camera punch / shake */
+  const pv=t<DROP-0.01 ? 0 : kk.v;
+  const sh=(post?10:0)*pv, kx=(R(kk.k*1.7+3)-.5)*2*sh, ky=(R(kk.k*2.3+7)-.5)*2*sh;
+  const pre=Math.exp(-(((t+0.0)%BEAT)/BEAT)*5.5)*0.004;
+  stage.style.transform=`translate(${kx.toFixed(2)}px,${ky.toFixed(2)}px) scale(${(1+(post?0.014*pv:pre)).toFixed(4)})`;
+  drawCap(t);
+
+  /* ---- S1 + pill states ---- */
+  const pTyp=pill.querySelector('#pTyp'),pCall=pill.querySelector('#pCall'),pNet=pill.querySelector('#pNet');
+  // pill geometry as function of time
+  let w=250,h=76,cx=540,cy=CY,op=1,sc=1,bl=0,showTyp=0,showCall=0,showNet=0,rot=0,py=0;
+  if(t<2.5){ // typing -> call
+    const a=E.back(clamp((t-.2)/.34)); w=lerp(250,660,a);h=lerp(76,150,a);
+    const intro=clamp(t/.22); op=clamp(intro*1.5); sc=lerp(.5,1,E.back(intro)); bl=(1-intro)*10;
+    showTyp=clamp((t-.34)/.15);
+    const m=E.io(clamp((t-2.1)/.3)); w=lerp(w,930,m);h=lerp(h,206,m);py=-110*m;
+    showTyp*= (1-clamp((t-2.12)/.12)); showCall=clamp((t-2.28)/.14);
+  } else if(t<3.95){ w=930;h=206;py=-110;showCall=1;
+    const e=clamp((t-3.78)/.2); sc=lerp(1,.85,E.in(e));op=1-clamp(e*1.2);bl=e*e*18;
+    const sq=E.io(clamp((t-3.78)/.18)); w=lerp(930,720,sq);h=lerp(206,150,sq);
+  } else if(t<DROP+4){ op=0; }
+  if(t>=15.0){ // network pill
+    const ap=clamp((t-15.0)/.3), ea=E.out(ap);
+    w=lerp(300,520,E.back(ap)); h=lerp(86,108,E.back(ap)); py=0; op=clamp(ap*2); sc=lerp(.82,1,ea); bl=(1-ap)*(1-ap)*20;
+    showNet=1; showTyp=0; showCall=0;
+    const fin=clamp((t-17.62)/.22),ef=E.io(fin); // shrink to dots pill
+    if(fin>0){w=lerp(520,250,ef);h=lerp(108,76,ef);showNet=1-clamp(fin*2.2);showTyp=0}
+    py=lerp(0,10,clamp((t-16.9)/.3));
+    if(t>17.62){const s2=clamp((t-17.62)/.22);}
+  }
+  const hh=h; pill.style.left=(cx-w/2)+'px';pill.style.top=(cy-h/2)+'px';pill.style.width=w+'px';pill.style.height=h+'px';
+  pill.style.borderRadius=(h/2)+'px';
+  setT(pill,{y:py,s:sc,b:bl,o:op});
+  pTyp.style.opacity=showTyp;pCall.style.opacity=showCall;pNet.style.opacity=showNet;
+  pTyp.style.display=showTyp>0.01?'block':'none';pCall.style.display=showCall>0.01?'block':'none';pNet.style.display=showNet>0.01?'block':'none';
+  // dots in typing pill / final dots
+  const dotsEl=pDots; const seq=Math.floor(t/BEAT*1.0)%3;
+  [...dotsEl.children].forEach((d,i)=>d.style.background=i==seq?'#fff':'#6a6a70');
+  if(t>17.62){ // final tiny pill with dots only
+    pTyp.style.display='block';pTyp.style.opacity=clamp((t-17.7)/.12);
+    [...pTyp.children].forEach((c,i)=>{c.style.display=(c.id=='pDots')?'block':'none'});
+    pDots.style.right='';pDots.style.left=(w/2-34-12)+'px';pDots.style.top=(h/2-12)+'px';
+  } else {[...pTyp.children].forEach(c=>c.style.display='block');pDots.style.right='44px';pDots.style.left='';pDots.style.top='62px'}
+  pill.querySelector('#badge').textContent=Math.max(1,Math.min(4,1+Math.floor((t-2.47)/.35+.0001)));
+  // network texts
+  const lit=t<17.17?2:1; [...bars.children].forEach((b,i)=>b.style.background=i<lit?'#fff':'#55555a');
+  const nt=pill.querySelector('#netTxt'); if(t>=17.5){nt.textContent=CFG.net2;nt.style.color='#fff'}else{nt.textContent=CFG.net1;nt.style.color='#8e8e93'}
+
+  // notifications
+  NOTIF.forEach(([x,y,r,t0,n],i)=>{
+    const el=nEls[i];
+    const tEx=2.12;
+    if(t<t0||t>tEx+.12){el.style.display='none';return}
+    const pin=clamp((t-t0)/.3),pout=clamp((t-(tEx-.1))/.22);
+    const s=lerp(.6,1,E.back(pin))*lerp(1,.8,E.in(pout));
+    const fl=Math.sin(t*3+i*1.7)*5*pin;
+    setT(el,{x:x*(1-.7*E.in(pout)),y:y*1.0*(1-.7*E.in(pout))+fl+(1-E.out(pin))*40*Math.sign(y),r:r,s:s,
+      b:Math.pow(1-pin,2)*16+pout*pout*18,o:clamp(pin*2)*(1-clamp(pout*1.2))});
+    el.style.zIndex=i>=5?5:1;
+  });
+  pill.style.zIndex=3;
+
+  /* ---- S2 clock ---- */
+  appear(clock,t,2.28,3.95,{din:.38,dy:90,blur:24,s0:.9,dout:.16});
+
+  /* ---- S3 dial ---- */
+  const d3=appear(dial,t,3.83,5.72,{din:.36,dy:30,blur:22,s0:.62,back:true,dout:.2,s1:1.1});
+  if(d3){
+    const p=clamp((t-4.42)/.62), e=E.io(p), th=lerp(0,128,e), mins=Math.round(442*e);
+    dial.querySelector('#arc').setAttribute('d',p>0?arcPath(-4,-4+th+0.01,262):'');
+    const mp=pol(-4,262),sp=pol(-4+th,262);
+    dial.querySelector('#moon').setAttribute('transform',`translate(${mp[0]},${mp[1]})`);
+    dial.querySelector('#sun').setAttribute('transform',`translate(${sp[0]},${sp[1]})`);
+    const hh2=Math.floor(mins/60),mm=mins%60;
+    const dt=dial.querySelector('#dtime');
+    dt.textContent=p>=1?CFG.alarmTime:`${hh2}:${String(mm).padStart(2,'0')}`;
+    dt.style.filter=(p>0&&p<1)?'blur(2.4px)':'none';
+    const dim=clamp((t-5.4)/.2); dial.style.opacity=(1-clamp(d3.pout*1.3))*(1-.35*dim);
+    const pu=Math.exp(-(((t-DROP)%BEAT+BEAT)%BEAT)/BEAT*6)*.012; dial.style.transform+=` scale(${1+pu})`;
+  }
+
+  /* ---- S4 weather ---- */
+  const d4=appear(wx,t,5.58,7.5,{din:.34,dy:110,blur:24,s0:.84,dr:-4,r:-2.4,dout:.2});
+  if(d4){
+    const tilt=Math.sin(t*2.6)*3.2;
+    wx.style.transform+=` perspective(1500px) rotateY(${tilt}deg) rotateX(${Math.cos(t*2.1)*2.4}deg)`;
+    const p=E.io(clamp((t-5.8)/.25)); wx.querySelector('#tcol').style.transform=`translateY(${-200*p}px)`;
+    wx.querySelector('#tdig').style.filter=(p>0&&p<1)?'blur(4px)':'none';
+    const cityTxt=t>=6.98?CFG.city2:(t>=6.2?CFG.city1:'');wx.querySelector('#city').textContent=cityTxt;
+    [...hrs.children].forEach((c,i)=>{const q=clamp((t-(5.95+i*.1))/.18);c.style.opacity=E.out(q);c.style.filter=`blur(${(1-q)*8}px)`});
+    rl.forEach(([x,y0,len,sp],i)=>{const y=((y0+t*sp)%700)-60;const l=rain.children[i];
+      l.setAttribute('x1',x);l.setAttribute('y1',y);l.setAttribute('x2',x-len*.28);l.setAttribute('y2',y+len)});
+  }
+
+  /* ---- S5 map ---- */
+  const d5=appear(mp,t,7.33,8.95,{din:.34,dy:90,blur:22,s0:.85,dr:3,r:1.8,dout:.2});
+  if(d5){
+    mp.style.transform+=` perspective(1500px) rotateY(${Math.sin(t*3)*3}deg) rotateX(${Math.cos(t*2.3)*2}deg)`;
+    mp.querySelector('#beam').setAttribute('transform',`rotate(${20+(t-7.37)*250})`);
+    const pt=mp.querySelector('#placeTxt');pt.textContent=t>=8.1?CFG.place:'';
+    pt.style.opacity=clamp((t-8.1)/.15);
+  }
+
+  /* ---- S6 orb ---- */
+  const d6=appear(orb,t,8.73,10.3,{din:.3,dy:40,blur:20,s0:.6,back:true,dout:.18,s1:1.12});
+  if(d6){
+    const c=E.io(clamp((t-9.82)/.25));
+    const P=(arr,ph,A)=>arr.forEach((b,i)=>{const a=t*(1.9+i*.55)+ph+i*1.9;b.style.left=(225-b.offsetWidth/2+Math.cos(a)*A*(0.6+i*.18))+'px';b.style.top=(225-b.offsetHeight/2+Math.sin(a*1.17)*A*(0.6+i*.16))+'px'});
+    P(coolB,0,105);P(warmB,2,70);
+    orb.querySelector('#cool').style.opacity=1-c;orb.querySelector('#warm').style.opacity=c;
+    const ot=orb.querySelector('#orbTxt');
+    if(t>=9.95){ot.textContent=CFG.orb2;ot.style.opacity=clamp((t-9.95)/.1)}else{ot.textContent=CFG.orb1;ot.style.opacity=clamp((t-9.3)/.15)}
+    orb.style.transform+=` scale(${1+0.02*Math.sin(t*9)})`;
+  }
+
+  /* ---- S7 memo ---- */
+  const d7=appear(memo,t,10.13,11.3,{din:.2,dy:60,blur:20,s0:.9,dout:.12,s1:1.0});
+  if(d7){
+    const rec=clamp((t-10.2)/.7), secs=rec*0.89;
+    const n=Math.round(rec*34), headX=330;
+    WR.forEach((r,i)=>{const x=headX+(i-n)*13;const pastHead=i<n;
+      r.setAttribute('x',x);r.setAttribute('width',6);const hh3=WH[i]*(pastHead?1:.9);r.setAttribute('y',90-hh3/2);r.setAttribute('height',hh3);
+      r.setAttribute('fill',pastHead?'#ff3b30':'#c9c9ce');r.setAttribute('visibility',x<20||x>820?'hidden':'visible')});
+    dots.forEach((c,i)=>{const x=headX-n*13-14-i*12;c.setAttribute('cx',x);c.setAttribute('visibility',(x<16||x>headX-n*13)?'hidden':'visible')});
+    if(!wave.querySelector('#ph')){const l=document.createElementNS('http://www.w3.org/2000/svg','rect');l.id='ph';l.setAttribute('x',headX-1.5);l.setAttribute('y',10);l.setAttribute('width',3);l.setAttribute('height',160);l.setAttribute('fill','#1f6df0');wave.appendChild(l)}
+    const done=t>=10.8;
+    memo.querySelector('#mtime').textContent='0:00,'+String(Math.round((done?0.89:secs)*100)).padStart(2,'0');
+    memo.querySelector('#mtime').style.color=done?'#111':'#ff3b30';
+    const rin=memo.querySelector('#rin');
+    if(done){rin.style.left='14px';rin.style.top='14px';rin.style.width='46px';rin.style.height='46px';rin.style.borderRadius='50%'}
+    else{rin.style.left='21px';rin.style.top='21px';rin.style.width='32px';rin.style.height='32px';rin.style.borderRadius='7px'}
+    const sw=E.out(clamp((t-10.86)/.14));
+    memo.querySelector('#delp').style.opacity=sw>0?1:0;
+    memo.querySelector('#delp').style.transform=`translateX(${(1-sw)*230}px)`;
+    const inner=[...memo.children].filter(c=>c.id!='delp'&&c.id!='delt');
+    inner.forEach(c=>c.style.transform=`translateX(${-230*sw}px)`);
+    const dl=clamp((t-11.04)/.1);
+    memo.querySelector('#delt').style.opacity=dl; memo.querySelector('#delt').style.transform=`translateX(${-0*sw}px)`;
+    if(dl>0){inner.forEach(c=>c.style.opacity=1-dl*.85);memo.style.background=`rgb(255,${255-dl*30|0},${255-dl*30|0})`}
+    else{inner.forEach(c=>c.style.opacity=1);memo.style.background='#fff'}
+  }
+
+  /* ---- S8 pulse ---- */
+  const loc8=t-DROP;
+  const d8=appear(pulse,t,DROP-.02,13.45,{din:.2,dy:0,blur:26,s0:1.32,dout:.18,s1:1.05,back:false});
+  if(d8){
+    const bpm=Math.round(lerp(78,CFG.bpmEnd,E.out(clamp(loc8/1.55))));
+    const el=pulse.querySelector('#bpm'); const txt=String(bpm); el.textContent=txt;
+    if(bpm!==lastBpm){lastBpm=bpm}
+    el.style.filter=(bpm<CFG.bpmEnd&&clamp(loc8/1.55)<.92)?`blur(${(1.5+kk.v*2.5).toFixed(1)}px)`:'none';
+    const wpx=txt.length*92; pulse.querySelector('#bpmU').style.left=(46+wpx+8)+'px';
+    const sx=(R(kk.k*5.1)-.5)*14*kk.v, sy=(R(kk.k*3.3)-.5)*12*kk.v;
+    pulse.style.transform+=` translate(${sx}px,${sy}px) scale(${1+.02*kk.v}) rotate(${-2.2+Math.sin(t*3)*.4}deg)`;
+    const sp=130, scroll=t*360; let dstr='';
+    for(let x=0;x<=850;x+=4){const u=(((x+scroll)%sp)+sp)%sp/sp;const y=95+ecgf(u)*(0.75+0.25*Math.min(1,loc8/1.2));dstr+=(x?'L':'M')+x+' '+y.toFixed(1)}
+    ecgPath.setAttribute('d',dstr);
+    pulse.style.opacity=parseFloat(pulse.style.opacity);
+  }
+
+  /* ---- S9 message ---- */
+  const d9=appear(msg,t,13.28,15.2,{din:.3,dy:80,blur:22,s0:.88,dout:.18,r:-1.2,dr:-3});
+  if(d9){
+    const q=clamp((t-14.02)/.2);msg.querySelector('#rd').style.opacity=E.out(q);msg.querySelector('#rd').style.transform=`translateY(${(1-E.out(q))*14}px)`;
+    const q2=clamp((t-14.37)/.2);msg.querySelector('#ty').style.opacity=E.out(q2);
+    const sq=Math.floor(t/.3)%3;[...tyd.children].forEach((d,i)=>d.style.background=i==sq?'#55555a':'#b6b6bc');
+  }
+}
+window.render=render; window.DUR=DUR;
+render(0);
+</script>
+</body></html>
